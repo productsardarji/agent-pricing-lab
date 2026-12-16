@@ -1,0 +1,5 @@
+tier,label,usd_per_m_input,usd_per_m_output,cached_input_discount
+rules_only,No model (rules only),0,0,0
+small,Small model,1.00,5.00,0.90
+mid,Mid-size model,3.00,15.00,0.90
+large,Large model,15.00,75.00,0.90

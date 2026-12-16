@@ -1,0 +1,4 @@
+tier,label,p_correct_structured,p_correct_unstructured,p_correct_reorder,p_wrong_slips_through,p_retry
+small,Small model,0.90,0.72,0.55,0.30,0.08
+mid,Mid-size model,0.97,0.88,0.80,0.20,0.03
+large,Large model,0.99,0.94,0.90,0.15,0.02

@@ -1,0 +1,4 @@
+customer_tier,emails_per_month,plain_language_share,support_cost_month,onboarding_hours,solution_fee_month
+Starter,400,0.30,60,6,490
+Growth,2500,0.40,180,24,1750
+Enterprise,15000,0.55,600,80,6900

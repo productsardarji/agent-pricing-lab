@@ -1,0 +1,9 @@
+customer_id,name,email_domain,contract_discount,max_line_qty
+C01,Maple Grove Dental,maplegrovedental.example,0.08,30
+C02,Northbank Fitness,northbankfitness.example,0.05,40
+C03,Riverside Public School,riversideschool.example,0.12,60
+C04,Cedar Point Hotel,cedarpointhotel.example,0.1,80
+C05,Brightway Logistics,brightwaylogistics.example,0.07,50
+C06,Lakeshore Clinic,lakeshoreclinic.example,0.09,30
+C07,Summit Office Towers,summittowers.example,0.11,70
+C08,Oakridge Diner,oakridgediner.example,0.04,25

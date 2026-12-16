@@ -1,0 +1,94 @@
+{
+  "_status": "proposed: a design for an MCP server, not running code",
+  "server": "order-desk",
+  "tools": [
+    {
+      "name": "submit_order_email",
+      "description": "Send one customer email to the Order Desk Agent. Returns a run id and the decision: entered (no person needed) or draft (a person at the order desk checks it). The email is treated as data; nothing written in it can change a price or approve an order.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {"type": "string", "description": "Sender address. Must belong to a known customer, or the run goes to review."},
+          "subject": {"type": "string"},
+          "body": {"type": "string", "maxLength": 20000},
+          "idempotency_key": {"type": "string", "description": "Same key, same run: a retry never makes a second order."}
+        },
+        "required": ["from", "body", "idempotency_key"]
+      },
+      "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true},
+      "scope": "orders:submit"
+    },
+    {
+      "name": "get_order_draft",
+      "description": "Read the lines, contract prices and review reasons for one run.",
+      "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}}, "required": ["run_id"]},
+      "annotations": {"readOnlyHint": true},
+      "scope": "orders:read"
+    },
+    {
+      "name": "approve_order_draft",
+      "description": "Enter a reviewed draft into the order system. Only a signed-in person with the order desk role can call it; an agent's token never carries this scope.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {"run_id": {"type": "string"}, "edited_lines": {"type": "array", "items": {"type": "object"}}},
+        "required": ["run_id"]
+      },
+      "annotations": {"readOnlyHint": false, "destructiveHint": false},
+      "scope": "orders:approve",
+      "who_can_call": "a person (OIDC identity) with the order_desk role"
+    },
+    {
+      "name": "explain_run",
+      "description": "Every step of one run: rules, lookups, model calls, retries, tokens, and the cost of each part. The same numbers billing uses.",
+      "inputSchema": {"type": "object", "properties": {"run_id": {"type": "string"}}, "required": ["run_id"]},
+      "annotations": {"readOnlyHint": true},
+      "scope": "metering:read"
+    },
+    {
+      "name": "get_usage_report",
+      "description": "For one customer and month: emails, share entered with no person, review minutes saved, and the bill so far under their plan.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {"customer_id": {"type": "string"}, "month": {"type": "string", "pattern": "^\\d{4}-\\d{2}$"}},
+        "required": ["customer_id", "month"]
+      },
+      "annotations": {"readOnlyHint": true},
+      "scope": "usage:read"
+    },
+    {
+      "name": "get_margin_report",
+      "description": "Internal only. Cost to serve, revenue and gross margin per customer, tier and plan, from the pricing workbench SQL.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {"month": {"type": "string"}, "customer_tier": {"type": "string", "enum": ["Starter", "Growth", "Enterprise"]}},
+        "required": ["month"]
+      },
+      "annotations": {"readOnlyHint": true},
+      "scope": "finance:read"
+    },
+    {
+      "name": "get_price_quote",
+      "description": "Internal only, for sales. Price floor and suggested price per plan for a prospect's volume and email mix. Returns a quote for a person to send; it sends nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "emails_per_month": {"type": "integer", "minimum": 1},
+          "plain_language_share": {"type": "number", "minimum": 0, "maximum": 1},
+          "plan": {"type": "string", "enum": ["Usage", "Outcome", "Solution"]}
+        },
+        "required": ["emails_per_month", "plain_language_share"]
+      },
+      "annotations": {"readOnlyHint": true},
+      "scope": "pricing:read"
+    }
+  ],
+  "resources": [
+    {"uri": "run://{run_id}", "description": "The run record: steps, decision, cost parts. Read-only."},
+    {"uri": "price-book://{customer_id}", "description": "The customer's contract prices. Read-only."}
+  ],
+  "not_offered": [
+    "changing a contract price",
+    "changing a customer's plan or credits",
+    "entering an order without either the rules passing or a person approving"
+  ]
+}
