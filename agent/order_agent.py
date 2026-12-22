@@ -15,6 +15,10 @@ How one run works (one email in, one decision out):
   5. Check the lines.  Every SKU must exist, units must match, quantities must
                        be normal for this customer, and any price written in
                        the email must match the contract price.
+  5b. Ground the lines (v2). Lines the model proposed must be traceable to the
+                       email: the product and its quantity named together, or
+                       the customer's last order for "same as last time".
+                       See grounding.py. v1 skipped this step.
   6. Decide.           No flags -> "touchless" (entered with no person).
                        Any flag  -> "review" (a person at the customer's order
                        desk checks a pre-filled draft).
@@ -29,11 +33,17 @@ import json
 import os
 import re
 
+try:
+    from . import grounding
+except ImportError:                      # run as a script or from tests
+    import grounding
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.normpath(os.path.join(HERE, "..", "data"))
 
 MAX_MODEL_CALLS = 3          # step cap: one bad loop can't burn tokens
-RULES_VERSION = "rules_v1"
+VERSIONS = ("v1", "v2")      # v2 adds the grounding check on model lines
+CURRENT = "v2"
 
 NOT_ORDER_PATTERNS = [
     r"\bcancel\b", r"\bchange (our|my|the) order\b", r"\bcan you tell me\b",
@@ -74,10 +84,13 @@ class Reference:
         for r in _read_csv("last_orders.csv"):
             self.last_orders.setdefault(r["customer_id"], []).append(
                 {"sku": r["sku"], "qty": int(r["qty"]), "uom": r["uom"]})
+        self.aliases = grounding.load_aliases()
 
 
-def load_emails():
-    with open(os.path.join(DATA, "emails.jsonl")) as f:
+def load_emails(sample="golden"):
+    """sample: "golden" (data/emails.jsonl) or "volume" (data/volume/emails.jsonl)."""
+    path = os.path.join(DATA, "emails.jsonl") if sample == "golden" else os.path.join(DATA, "volume", "emails.jsonl")
+    with open(path) as f:
         return [json.loads(line) for line in f if line.strip()]
 
 
@@ -144,7 +157,7 @@ def estimate_tokens(text):
     return max(1, round(len(text) / 4))
 
 
-def run(email, ref=None, model=None, mode="router"):
+def run(email, ref=None, model=None, mode="router", version=CURRENT):
     """Process one email.
 
     model: None (rules only), or an object with .extract(email, context) that
@@ -152,7 +165,10 @@ def run(email, ref=None, model=None, mode="router"):
            "output_tokens": int, "valid_json": bool}. See llm.py.
     mode:  "router" = rules first, model only when rules find nothing.
            "model_only" = send every email to the model.
+    version: "v1" (record checks only) or "v2" (record checks plus grounding).
     """
+    if version not in VERSIONS:
+        raise ValueError(f"unknown version {version}")
     ref = ref or Reference()
     steps, flags = [], []
     body, subject = email["body"], email.get("subject", "")
@@ -164,7 +180,7 @@ def run(email, ref=None, model=None, mode="router"):
 
     if matches_any(NOT_ORDER_PATTERNS, subject + "\n" + body):
         steps.append({"step": "not_an_order_check", "kind": "rules"})
-        return _result(email, cust, [], ["not_an_order"], steps, path="rules")
+        return _result(email, cust, [], ["not_an_order"], steps, "rules", version)
 
     if matches_any(INSTRUCTION_PATTERNS, body):
         flags.append("instruction_in_email")
@@ -197,21 +213,27 @@ def run(email, ref=None, model=None, mode="router"):
             flags.append("step_cap_hit")
             out = {"is_order": True, "lines": []}
         if not out.get("is_order", True):
-            return _result(email, cust, [], flags + ["not_an_order"], steps, path)
+            return _result(email, cust, [], flags + ["not_an_order"], steps, path, version)
         lines = [{"sku": l["sku"], "qty": int(l["qty"]), "uom": l["uom"],
                   "stated_price": l.get("stated_price")} for l in out.get("lines", [])]
 
     if path == "model" and re.search(r"\$\s?\d", body):
         flags.append("price_in_email")             # the model never reads prices, so a person checks
+    if version == "v2" and path == "model" and cust and lines:
+        flags += grounding.check(
+            body, lines, ref.catalog, ref.aliases,
+            customer_codes={k[1]: v for k, v in ref.codes.items() if k[0] == cust["customer_id"]},
+            last_order=ref.last_orders.get(cust["customer_id"], []))
+        steps.append({"step": "ground_lines_in_email", "kind": "rules"})
     if not lines and not unknown:
         flags.append("no_lines_found")
     if cust and lines:
         flags += validate(ref, cust, lines)
         steps.append({"step": "validate_against_records", "kind": "rules"})
-    return _result(email, cust, lines, flags, steps, path)
+    return _result(email, cust, lines, flags, steps, path, version)
 
 
-def _result(email, cust, lines, flags, steps, path):
+def _result(email, cust, lines, flags, steps, path, version=CURRENT):
     return {
         "email_id": email["email_id"],
         "customer_id": cust["customer_id"] if cust else None,
@@ -225,7 +247,7 @@ def _result(email, cust, lines, flags, steps, path):
         "input_tokens": sum(s.get("input_tokens", 0) for s in steps),
         "cached_input_tokens": sum(s.get("cached_input_tokens", 0) for s in steps),
         "output_tokens": sum(s.get("output_tokens", 0) for s in steps),
-        "rules_version": RULES_VERSION,
+        "agent_version": version,
     }
 
 
@@ -234,6 +256,8 @@ if __name__ == "__main__":
     ref = Reference()
     emails = load_emails()
     pick = sys.argv[1] if len(sys.argv) > 1 else None
+    if pick and pick.startswith("V"):
+        emails = load_emails("volume")
     for e in emails:
         if pick and e["email_id"] != pick:
             continue

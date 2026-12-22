@@ -1,2 +1,2 @@
-model_tier,mode,use_cache,model_price_mult,context_tokens_per_call,tool_cost_per_call,infra_per_run,error_credit,onboarding_rate,onboarding_months,customer_hourly,manual_minutes,not_order_share,plain_shift,gm_target,price_per_email,price_per_touchless,pass_cap_per_email
-mid,router,1,1.0,4000,0.0005,0.004,25,150,12,38,8,0.05,0,0.70,0.45,0.80,0.03
+model_tier,mode,sample,agent_version,use_cache,model_price_mult,context_tokens_per_call,tool_cost_per_call,infra_per_run,error_credit,onboarding_rate,onboarding_months,customer_hourly,manual_minutes,draft_minutes,fix_minutes,triage_minutes,not_order_share,plain_shift,gm_target,price_per_email,price_per_touchless,pass_cap_per_email
+mid,router,volume,v2,1,1.0,4000,0.0005,0.004,25,150,12,38,8,3,20,1.5,0.05,0,0.70,0.45,0.80,0.03

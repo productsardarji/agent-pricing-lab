@@ -1,0 +1,10 @@
+metric_id,metric,role,signal,direction,target,unit,timeframe,why
+M1,Order-desk minutes saved per order email,main,lagging,>=,6.0,minutes,by day 60 of the pilot,"The customer's real result. Rises with every order that goes in right, falls hard when one goes in wrong (20 minutes to fix). It is also what our price is anchored on."
+D1,Clean neat emails entered right with no person,driver,leading,>=,0.95,share,by day 30,"Tables, lists, pasted rows and item codes are read by rules. If these aren't near 100%, the rules or the onboarding data are broken."
+D2,Clean plain-language emails entered right with no person,driver,leading,>=,0.80,share,by day 90,"Where the model does the work and where most of the remaining minutes are."
+D3,Emails sent to a person that arrive with a draft,driver,leading,>=,0.80,share,by day 30,"A held email with a draft takes 3 minutes; one with nothing takes the full 8."
+G1,Wrong orders per order entered (95% upper bound),guardrail,lagging,<=,0.01,share,before plain-language orders go in on their own,"A wrong order costs a credit and the customer's trust. Judged on the upper bound so a small sample can't pass by luck."
+G2,Lowest gross margin on the Solution plan across customer tiers,guardrail,lagging,>=,0.70,share,every month,"The business has to work in every tier, not on average."
+G3,Model and compute cost per email (Growth mix),guardrail,leading,<=,0.02,usd,every week,"Catches a prompt or retry change that quietly doubles the bill."
+G4,Emails that must be checked that reach a person,guardrail,leading,>=,1.0,share,always,"Cancels, price disputes, odd quantities and hidden instructions must never go in on their own. No exceptions."
+C1,Correct plain-language orders held for a person anyway (false holds),counter,leading,<=,0.05,share of clean plain-language emails,by day 60,"The price of being careful. Watches that safety checks don't eat the minutes they protect."

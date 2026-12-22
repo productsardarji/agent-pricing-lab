@@ -66,11 +66,24 @@ class ModelPath(unittest.TestCase):
         self.assertEqual(m.calls, 0)
 
     def test_model_reads_prose(self):
+        name = REF.aliases[SKU][0]
         m = FakeModel([{"is_order": True, "lines": [{"sku": SKU, "qty": 3, "uom": UOM}]}])
-        r = oa.run(email("Hi, three more of the usual please"), REF, model=m)
+        r = oa.run(email(f"Hi, could you send us three cases of {name}?"), REF, model=m)
         self.assertEqual(r["path"], "model")
         self.assertEqual(r["decision"], "touchless")
         self.assertEqual(r["lines"][0]["price"], PRICE)
+
+    def test_v1_trusted_a_line_the_email_never_names(self):
+        # "three more of the usual" names no product. v1 entered whatever the model said.
+        m = FakeModel([{"is_order": True, "lines": [{"sku": SKU, "qty": 3, "uom": UOM}]}])
+        r = oa.run(email("Hi, three more of the usual please"), REF, model=m, version="v1")
+        self.assertEqual(r["decision"], "touchless")
+
+    def test_v2_holds_a_line_the_email_never_names(self):
+        m = FakeModel([{"is_order": True, "lines": [{"sku": SKU, "qty": 3, "uom": UOM}]}])
+        r = oa.run(email("Hi, three more of the usual please"), REF, model=m, version="v2")
+        self.assertEqual(r["decision"], "review")
+        self.assertIn(f"not_grounded:{SKU}", r["flags"])
 
     def test_step_cap_stops_runaway_retries(self):
         bad = {"is_order": True, "lines": [], "valid_json": False}
@@ -130,6 +143,8 @@ class LiveModelAdapter(unittest.TestCase):
 class Workbench(unittest.TestCase):
     def test_every_statement_runs_and_margins_are_numbers(self):
         out = lab.lab()
+        self.assertEqual(len(out["scorecard"]), 9)
+        self.assertEqual({r["agent_version"] for r in out["decision"]}, {"v1", "v2"})
         self.assertEqual(len(out["margin_by_tier"]), 9)
         for r in out["margin_by_tier"]:
             self.assertIsNotNone(r["gross_margin"])

@@ -4,10 +4,16 @@
   python3 agent/run_batch.py --live       # model step through the Anthropic API (needs
                                           # ANTHROPIC_API_KEY and APL_MODEL); writes data/runs_live.csv
 
-Output: data/runs.csv, one row per (email, model tier, mode). The pricing
-workbench reads this file and nothing else about the agent.
+Output: data/runs.csv, one row per (sample, agent version, email, model tier, mode).
+The pricing workbench and the scorecard read this file and nothing else about the agent.
+
+v1 and v2 runs use the same simulated model answers for the same email (the
+simulator is seeded by tier and email), so any difference between them comes
+from the v2 grounding check alone.
 
 Columns
+  sample        golden (77 hand-checked emails) or volume (1,200 emails)
+  agent_version v1 (record checks) or v2 (record checks plus grounding)
   tier          rules_only, small, mid, large
   mode          router (rules first, model only when needed) or model_only
   path          rules or model (what actually read the lines)
@@ -16,7 +22,12 @@ Columns
   input_tokens, cached_input_tokens, output_tokens
   decision      touchless or review
   outcome       touchless_correct, touchless_wrong or review
-  review_minutes  minutes a person at the customer spends on this email
+  expected      what should have happened: touchless_ok or must_review (from the golden answers)
+  lines_correct 1 if the lines the agent read equal the right lines, whatever it decided
+  review_kind   what a person at the customer has to do: none, fix_wrong_order,
+                check_draft, type_from_scratch or triage (not an order). The
+                workbench turns these into minutes with the settings in
+                data/pricing_defaults.csv, so the minutes can be changed.
   source        measured (no model involved) or simulated (model step simulated)
 """
 import csv
@@ -28,16 +39,16 @@ import order_agent as oa  # noqa: E402
 from llm import SimulatedModel, AnthropicModel  # noqa: E402
 
 DATA = oa.DATA
-REVIEW_MINUTES = {"draft": 3.0, "not_an_order": 1.5, "no_draft": 8.0, "fix_wrong_order": 20.0}
 STRUCTURED = {"table", "list", "csv", "customer_codes"}
 
 
-def load_golden():
+def load_golden(sample="golden"):
+    d = DATA if sample == "golden" else os.path.join(DATA, "volume")
     lines, emails = {}, {}
-    with open(os.path.join(DATA, "golden_lines.csv")) as f:
+    with open(os.path.join(d, "golden_lines.csv")) as f:
         for r in csv.DictReader(f):
             lines.setdefault(r["email_id"], []).append({"sku": r["sku"], "qty": int(r["qty"]), "uom": r["uom"]})
-    with open(os.path.join(DATA, "golden_emails.csv")) as f:
+    with open(os.path.join(d, "golden_emails.csv")) as f:
         for r in csv.DictReader(f):
             emails[r["email_id"]] = r
     return lines, emails
@@ -55,14 +66,14 @@ def outcome_of(result, gl, ge):
     return "touchless_correct" if ok else "touchless_wrong"
 
 
-def review_minutes(result, outcome):
+def review_kind(result, outcome):
     if outcome == "touchless_correct":
-        return 0.0
+        return "none"
     if outcome == "touchless_wrong":
-        return REVIEW_MINUTES["fix_wrong_order"]
+        return "fix_wrong_order"
     if "not_an_order" in result["flags"]:
-        return REVIEW_MINUTES["not_an_order"]
-    return REVIEW_MINUTES["draft"] if result["lines"] else REVIEW_MINUTES["no_draft"]
+        return "triage"
+    return "check_draft" if result["lines"] else "type_from_scratch"
 
 
 def email_class(fmt):
@@ -75,8 +86,6 @@ def email_class(fmt):
 
 def main(live=False):
     ref = oa.Reference()
-    emails = oa.load_emails()
-    gl, ge = load_golden()
     with open(os.path.join(DATA, "assumptions.csv")) as f:
         assumptions = {r["tier"]: r for r in csv.DictReader(f)}
 
@@ -87,36 +96,44 @@ def main(live=False):
         combos = [("live", "router"), ("live", "model_only")]
 
     rows = []
-    for tier, mode in combos:
-        for e in emails:
-            if tier == "rules_only":
-                model = None
-            elif tier == "live":
-                model = AnthropicModel()
-            else:
-                model = SimulatedModel(tier, assumptions[tier], gl)
-            r = oa.run(e, ref, model=model, mode=mode)
-            out = outcome_of(r, gl.get(e["email_id"], []), ge[e["email_id"]])
-            rows.append({
-                "run_id": f"{tier}-{mode}-{e['email_id']}",
-                "email_id": e["email_id"],
-                "format": e["format"],
-                "email_class": email_class(e["format"]),
-                "tier": tier,
-                "mode": mode,
-                "path": r["path"],
-                "model_calls": r["model_calls"],
-                "tool_calls": r["tool_calls"],
-                "input_tokens": r["input_tokens"],
-                "cached_input_tokens": r["cached_input_tokens"],
-                "output_tokens": r["output_tokens"],
-                "lines": len(r["lines"]),
-                "decision": r["decision"],
-                "outcome": out,
-                "flags": ";".join(r["flags"]),
-                "review_minutes": review_minutes(r, out),
-                "source": ("measured" if r["model_calls"] == 0 or tier == "live" else "simulated"),
-            })
+    for sample in ("golden", "volume"):
+        emails = oa.load_emails(sample)
+        gl, ge = load_golden(sample)
+        for version in oa.VERSIONS:
+            for tier, mode in combos:
+                for e in emails:
+                    if tier == "rules_only":
+                        model = None
+                    elif tier == "live":
+                        model = AnthropicModel()
+                    else:
+                        model = SimulatedModel(tier, assumptions[tier], gl)
+                    r = oa.run(e, ref, model=model, mode=mode, version=version)
+                    out = outcome_of(r, gl.get(e["email_id"], []), ge[e["email_id"]])
+                    rows.append({
+                        "run_id": f"{sample}-{version}-{tier}-{mode}-{e['email_id']}",
+                        "sample": sample,
+                        "agent_version": version,
+                        "email_id": e["email_id"],
+                        "format": e["format"],
+                        "email_class": email_class(e["format"]),
+                        "tier": tier,
+                        "mode": mode,
+                        "path": r["path"],
+                        "model_calls": r["model_calls"],
+                        "tool_calls": r["tool_calls"],
+                        "input_tokens": r["input_tokens"],
+                        "cached_input_tokens": r["cached_input_tokens"],
+                        "output_tokens": r["output_tokens"],
+                        "lines": len(r["lines"]),
+                        "decision": r["decision"],
+                        "outcome": out,
+                        "expected": ge[e["email_id"]]["expected_decision"],
+                        "lines_correct": int(same_lines(r["lines"], gl.get(e["email_id"], []))),
+                        "flags": ";".join(r["flags"]),
+                        "review_kind": review_kind(r, out),
+                        "source": ("measured" if r["model_calls"] == 0 or tier == "live" else "simulated"),
+                    })
 
     name = "runs_live.csv" if live else "runs.csv"
     with open(os.path.join(DATA, name), "w", newline="") as f:

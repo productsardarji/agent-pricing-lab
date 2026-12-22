@@ -61,7 +61,8 @@ Every run emits one event when it ends:
   "cached_input_tokens": 1180,
   "output_tokens": 84,
   "decision": "touchless",
-  "rules_version": "rules_v1"
+  "flags": [],
+  "agent_version": "v2"
 }
 ```
 
@@ -69,6 +70,7 @@ Every run emits one event when it ends:
 - The **Outcome plan** bills only when an entered order is still unchanged after a set window (proposed: 7 days). If the customer changes or returns it, the unit is reversed and the error credit applies. That is how "touchless and correct" is known in production, where there is no golden answer.
 - The **Solution plan** bills a monthly fee; the metering service adds model cost above the included amount per email, at cost.
 - Cost parts (model, lookups, compute, credits) are computed from the same event, so `explain_run` and the bill always agree.
+- The same events feed the scorecard in production: `decision`, `flags` and `agent_version` give D1 to D3, G4 and C1 the same day; orders changed or returned within the window give G1. See [METRICS.md](../METRICS.md).
 
 ## Rules
 

@@ -8,8 +8,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 /* VOICE: a pricing desk: answer first, then the parts that move it.
-   LAYOUT: answer + cost bars left, controls right; margins, price window, model tiers,
-   CFO one-pager, the agent's runs and the proof below. */
+   LAYOUT: answer + cost bars left, controls right; the scorecard (is it working?),
+   margins, price window, model tiers, CFO one-pager, the agent's runs and the proof below. */
 :root{color-scheme:light dark;--bg:light-dark(#eceae6,#141517);--card:light-dark(#f8f7f4,#1d1e21);--ink:light-dark(#141414,#ececee);--mute:light-dark(#5d5b57,#9a9ca3);--line:light-dark(#d3d0ca,#33353a);--acc:#0b6bcb;--acc2:light-dark(#9cc3ea,#2f5f8f);--acc3:light-dark(#c9372c,#ff7a70);--ok:light-dark(#127a3a,#4cc77a);--warn:light-dark(#9a6400,#e8b04a);--bad:light-dark(#b3261e,#ff7a70)}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
@@ -73,6 +73,10 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .memo h3{font-size:16px;margin:16px 0 4px}
 .memo p,.memo li{font-size:15px}
 .mail{white-space:pre-wrap;font:13.5px/1.5 "Geist Mono",monospace}
+.chip{display:inline-block;font-size:12.5px;font-weight:600;border-radius:999px;padding:1px 8px}
+.chip.ok{background:light-dark(#d5ebdc,#1f3b2a);color:var(--ok)}.chip.no{background:light-dark(#f6dcd9,#3d2220);color:var(--bad)}
+.role{font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
+tr.main td{font-weight:600}
 .pill{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:0 7px;margin:1px 2px 1px 0;white-space:nowrap}
 footer{color:var(--mute);font-size:13px}
 </style>
@@ -107,6 +111,16 @@ footer{color:var(--mute);font-size:13px}
   <div class="card ctl" id="controls">
     <h2>Change the setup</h2>
     <p class="hint">Every control reruns the same SQL as <code>pricing/workbench.sql</code>.</p>
+    <label for="agent_version">Agent version</label>
+    <select id="agent_version">
+      <option value="v2" selected>v2: record checks plus grounding check</option>
+      <option value="v1">v1: record checks only</option>
+    </select>
+    <label for="sample">Run log</label>
+    <select id="sample">
+      <option value="volume" selected>Volume set: 1,200 emails</option>
+      <option value="golden">Golden set: 77 hand-checked emails</option>
+    </select>
     <label for="model_tier">Model tier for emails the rules can't read</label>
     <select id="model_tier">
       <option value="rules_only">Rules only (no model)</option>
@@ -139,6 +153,13 @@ footer{color:var(--mute);font-size:13px}
 </div></section>
 
 <section class="band"><div class="wrap">
+  <h2>Is it working? The scorecard</h2>
+  <p class="lead">One main metric, the drivers that move it, the guardrails that have to hold, and one counter-metric for the cost of being careful. v1 and v2 side by side for the model tier and run log you chose, Growth customer. Targets are proposed, in <code>data/targets.csv</code>; definitions are in METRICS.md.</p>
+  <p class="sub" id="decisionLine" aria-live="polite"></p>
+  <div class="card scroll"><table id="scoreTable"></table></div>
+</div></section>
+
+<section class="band"><div class="wrap">
   <h2>Gross margin by customer tier and plan</h2>
   <p class="lead">Usage bills every email. Outcome bills only orders entered with no person. Solution is a monthly fee per tier, plus model costs above the included amount, at cost. Green clears the target.</p>
   <div class="card scroll"><table id="marginTable"></table></div>
@@ -165,12 +186,13 @@ footer{color:var(--mute);font-size:13px}
 
 <section class="band"><div class="wrap">
   <h2>The agent's runs</h2>
-  <p class="lead">One row per sample email for the model tier and mode you chose. Pick a row to read the email. Model steps are simulated in the shipped log (see the README).</p>
+  <p class="lead">One row per email in the run log you chose, for your model tier, mode and agent version. Pick a row to read the email and see what v1 and v2 each did. Model answers are simulated in the shipped log (see the README).</p>
   <div class="row" role="group" aria-label="Show">
     <button class="seg" data-show="all" aria-pressed="true">All</button>
     <button class="seg" data-show="touchless_correct">Entered right</button>
     <button class="seg" data-show="touchless_wrong">Entered wrong</button>
     <button class="seg" data-show="review">Sent to a person</button>
+    <button class="seg" data-show="changed">Changed in v2</button>
   </div>
   <div class="grid2" style="margin-top:10px">
     <div class="card scroll" style="max-height:520px;overflow:auto"><table id="runsTable"></table></div>
@@ -200,7 +222,7 @@ const TIERS = ['Starter', 'Growth', 'Enterprise'], PLANS = ['Usage', 'Outcome', 
 const MODEL_TIERS = ['rules_only', 'small', 'mid', 'large'];
 const MODEL_NAME = {rules_only: 'rules only', small: 'small model', mid: 'mid model', large: 'large model'};
 const FILES = [['runs', 'data/runs.csv'], ['model_prices', 'data/model_prices.csv'], ['customer_tiers', 'data/customer_tiers.csv'],
-               ['p', 'data/pricing_defaults.csv'], ['golden_emails', 'data/golden_emails.csv']];
+               ['targets', 'data/targets.csv'], ['p', 'data/pricing_defaults.csv']];
 const NUM_KEYS = ['use_cache', 'model_price_mult', 'context_tokens_per_call', 'plain_shift', 'error_credit', 'gm_target',
                   'price_per_email', 'price_per_touchless', 'pass_cap_per_email', 'manual_minutes'];
 const FMT = {model_price_mult: v => v.toFixed(2) + '× the example rates', context_tokens_per_call: v => Math.round(v).toLocaleString() + ' tokens',
@@ -252,7 +274,7 @@ function splitNamed(text) {
   for (let i = 1; i < parts.length; i += 2) out.push([parts[i], parts[i + 1].trim().replace(/;\s*$/, '')]);
   return out;
 }
-const isSelect = sql => sql.split('\n').filter(l => !l.trim().startsWith('--')).join('\n').trim().toUpperCase().startsWith('SELECT');
+const isSelect = sql => /^(SELECT|WITH)\b/.test(sql.split('\n').filter(l => !l.trim().startsWith('--')).join('\n').trim().toUpperCase());
 
 async function runWorkbench() {
   const out = {};
@@ -266,6 +288,8 @@ function setClause(over) {
   for (const [k, v] of Object.entries(over)) {
     if (k === 'model_tier') { if (!MODEL_TIERS.includes(v)) throw new Error('bad tier'); parts.push(`model_tier = '${v}'`); }
     else if (k === 'mode') { if (!['router', 'model_only'].includes(v)) throw new Error('bad mode'); parts.push(`mode = '${v}'`); }
+    else if (k === 'sample') { if (!['golden', 'volume'].includes(v)) throw new Error('bad sample'); parts.push(`sample = '${v}'`); }
+    else if (k === 'agent_version') { if (!['v1', 'v2'].includes(v)) throw new Error('bad version'); parts.push(`agent_version = '${v}'`); }
     else if (NUM_KEYS.includes(k)) { const n = Number(v); if (!Number.isFinite(n)) throw new Error('bad number'); parts.push(`${k} = ${n}`); }
   }
   return parts.join(', ');
@@ -273,6 +297,8 @@ function setClause(over) {
 async function pushSettings() { await q('apply your settings', `UPDATE p SET ${setClause(S)}`); }
 
 function readControls() {
+  S.agent_version = $('#agent_version').value;
+  S.sample = $('#sample').value;
   S.model_tier = $('#model_tier').value;
   if (S.model_tier === 'rules_only') $('#router').checked = true;
   $('#router').disabled = S.model_tier === 'rules_only';
@@ -281,6 +307,7 @@ function readControls() {
   for (const k of NUM_KEYS) if (k !== 'use_cache') { S[k] = Number($('#' + k).value); $('#o_' + k).textContent = FMT[k](S[k]); }
 }
 function writeControls(v) {
+  $('#agent_version').value = v.agent_version; $('#sample').value = v.sample;
   $('#model_tier').value = v.model_tier; $('#router').checked = v.mode === 'router'; $('#use_cache').checked = Number(v.use_cache) === 1;
   for (const k of NUM_KEYS) if (k !== 'use_cache') $('#' + k).value = v[k];
   readControls();
@@ -293,8 +320,8 @@ function schedule() { readControls(); clearTimeout(timer); timer = setTimeout(()
 async function refresh() {
   await pushSettings();
   R = await runWorkbench();
-  const fr = await q('cost per email for the chosen customer tier', `SELECT * FROM per_email WHERE customer_tier = '${TIERS.includes(focus) ? focus : 'Growth'}'`);
-  renderAnswer(fr); renderBars(fr); renderMargins(); renderWindow(); renderTiers();
+  const fr = await q('cost per email for the chosen customer tier', `SELECT * FROM per_email WHERE customer_tier = '${TIERS.includes(focus) ? focus : 'Growth'}' AND sample = '${S.sample}' AND agent_version = '${S.agent_version}'`);
+  renderAnswer(fr); renderBars(fr); renderScorecard(); renderMargins(); renderWindow(); renderTiers();
   await renderRuns();
   if ($('#memoBox').open) await renderMemo();
   renderLog();
@@ -315,7 +342,37 @@ function renderAnswer(fr) {
   const entered = c.touchless_rate + c.wrong_rate;
   const wrongShare = entered > 0 ? c.wrong_rate / entered : 0;
   const gate = wrongShare > 0.01 ? ` This setup fails the release gate: ${pct(wrongShare, 1)} of the orders it enters are wrong (limit 1%).` : '';
-  $('#answerSub').textContent = `${pct(c.touchless_rate)} of ${focus} emails go in with no person; the rest go to the customer's order desk as a pre-filled draft.${gate} Fixed costs (support and onboarding) come on top, in the margin table below.`;
+  $('#answerSub').textContent = `Agent ${S.agent_version}, ${S.sample === 'volume' ? '1,200-email volume set' : '77-email golden set'}. ${pct(c.touchless_rate)} of ${focus} emails go in with no person; the rest go to the customer's order desk, almost always with a pre-filled draft.${gate} Fixed costs (support and onboarding) come on top, in the margin table below.`;
+}
+
+/* ---------- scorecard: the 'scorecard' and 'decision' statements in pricing/workbench.sql ---------- */
+const VER_NAME = {v0: 'v0 rules only', v1: 'v1', v2: 'v2'};
+function fmtMetric(v, unit) {
+  if (v === null || v === undefined) return '<span class="note">n/a</span>';
+  const x = Number(v);
+  if (unit === 'minutes') return x.toFixed(2) + ' min';
+  if (unit === 'usd') return money(x, 4);
+  return pct(x, 1);
+}
+function renderScorecard() {
+  const dec = Object.fromEntries(R.decision.map(d => [d.agent_version, d]));
+  const say = d => d.decision === 'ship' ? '<span class="chip ok">ship</span>' : d.decision === 'stop' ? '<span class="chip no">stop</span>' : '<span class="chip no">iterate</span>';
+  const why = d => d.missed ? ` missed ${esc(d.missed)}` : ' every target met';
+  const setup = S.model_tier === 'rules_only' ? 'rules only' : `${MODEL_NAME[S.model_tier]}, ${S.mode === 'router' ? 'router' : 'model only'}`;
+  $('#decisionLine').innerHTML = `Decision rules for ${esc(setup)} on the ${S.sample === 'volume' ? 'volume set' : 'golden set'}: v1 ${say(dec.v1)}${why(dec.v1)}; v2 ${say(dec.v2)}${why(dec.v2)}.` +
+    (S.sample === 'golden' ? ' The golden set has too few orders to pass G1 at all: 0 wrong of 59 still leaves an upper bound of 6%.' : '');
+  let h = `<tr><th>Metric</th><th class="n">By hand</th><th class="n">${VER_NAME.v0}</th><th class="n">v1</th><th class="n">v2</th><th class="n">Target</th><th>Signal</th></tr>`;
+  for (const r of R.scorecard) {
+    const chip = met => met ? '<span class="chip ok">met</span>' : '<span class="chip no">missed</span>';
+    const tgt = `${r.direction === '>=' ? 'at least' : 'at most'} ${fmtMetric(r.target, r.unit)}`;
+    h += `<tr class="${r.role === 'main' ? 'main' : ''}"><td><span class="role">${esc(r.metric_id)} · ${esc(r.role)}</span><br>${esc(r.metric)}</td>
+      <td class="n">${r.by_hand === null || r.by_hand === undefined ? '<span class="note">not measured</span>' : fmtMetric(r.by_hand, r.unit)}</td>
+      <td class="n">${fmtMetric(r.v0, r.unit)}</td>
+      <td class="n">${fmtMetric(r.v1, r.unit)} ${chip(r.v1_met)}${r.v1_detail ? `<br><span class="note">${esc(r.v1_detail)}</span>` : ''}</td>
+      <td class="n">${fmtMetric(r.v2, r.unit)} ${chip(r.v2_met)}${r.v2_detail ? `<br><span class="note">${esc(r.v2_detail)}</span>` : ''}</td>
+      <td class="n">${tgt}<br><span class="note">${esc(r.timeframe)}</span></td><td class="note">${esc(r.signal)}</td></tr>`;
+  }
+  $('#scoreTable').innerHTML = h;
 }
 
 function renderBars(fr) {
@@ -375,25 +432,34 @@ function renderTiers() {
 
 async function renderRuns() {
   const filt = ['touchless_correct', 'touchless_wrong', 'review'].includes(show) ? ` AND outcome = '${show}'` : '';
+  const changed = show === 'changed' ? ` AND email_id IN (SELECT a.email_id FROM runs a JOIN runs b USING (sample, tier, mode, email_id)
+      WHERE a.agent_version = 'v1' AND b.agent_version = 'v2' AND a.decision <> b.decision AND a.sample = '${S.sample}' AND a.tier = '${S.model_tier}' AND a.mode = '${S.mode}')` : '';
   const rows = await q('the agent runs for your setup', `SELECT email_id, format, path, model_calls, input_tokens + context_tokens + output_tokens AS tokens, decision, outcome, flags, source,
-      round(model_cost + tool_cost + infra_cost + error_cost, 5) AS cost FROM run_costs WHERE tier = '${S.model_tier}' AND mode = '${S.mode}'${filt} ORDER BY email_id`);
+      round(model_cost + tool_cost + infra_cost + error_cost, 5) AS cost FROM run_costs WHERE tier = '${S.model_tier}' AND mode = '${S.mode}'
+      AND sample = '${S.sample}' AND agent_version = '${S.agent_version}'${filt}${changed} ORDER BY email_id`);
   const word = {touchless_correct: 'entered right', touchless_wrong: 'entered wrong', review: 'to a person'};
   let h = `<tr><th>Email</th><th>Kind</th><th>Read by</th><th class="n">Model calls</th><th>Result</th><th class="n">Cost</th></tr>`;
-  if (!rows.length) h += `<tr><td colspan="6" class="note">No runs with this result for this setup.</td></tr>`;
+  if (!rows.length) h += `<tr><td colspan="6" class="note">No runs with this result for this setup.${show === 'changed' ? ' v1 and v2 decide every email the same way here: the grounding check only looks at lines a model read.' : ''}</td></tr>`;
   for (const r of rows) h += `<tr><td><button class="seg" data-email="${esc(r.email_id)}" style="min-height:30px;padding:0 8px">${esc(r.email_id)}</button></td><td>${esc(r.format)}</td><td>${esc(r.path)}</td><td class="n">${r.model_calls}</td><td class="${r.outcome === 'touchless_wrong' ? 'low' : r.outcome === 'review' ? '' : 'good'}">${esc(word[r.outcome])}</td><td class="n">${money(r.cost, 4)}</td></tr>`;
   $('#runsTable').innerHTML = h;
   $('#runsTable').dataset.rows = JSON.stringify(rows);
   $$('#runsTable [data-email]').forEach(b => b.addEventListener('click', () => showEmail(b.dataset.email)));
 }
-function showEmail(id) {
+async function showEmail(id) {
   const rows = JSON.parse($('#runsTable').dataset.rows || '[]');
   const r = rows.find(x => x.email_id === id), e = EMAILS[id];
   if (!r || !e) return;
   const flags = (r.flags || '').split(';').filter(Boolean);
+  const both = await q('what v1 and v2 did with this email', `SELECT agent_version, decision, outcome, flags FROM runs WHERE email_id = '${String(id).replace(/[^A-Z0-9]/g, '')}'
+      AND sample = '${S.sample}' AND tier = '${S.model_tier}' AND mode = '${S.mode}' ORDER BY agent_version`);
+  const word = {touchless_correct: 'entered right', touchless_wrong: 'entered wrong', review: 'sent to a person'};
+  const vs = both.map(b => `${b.agent_version}: ${word[b.outcome]}${b.flags ? ' (' + esc(b.flags.split(';').join(', ')) + ')' : ''}`).join(' · ');
   $('#emailView').innerHTML = `<h2>${esc(id)} · ${esc(e.subject)}</h2><p class="note">From ${esc(e.from)} · ${esc(r.format)} · read by ${esc(r.path)} · ${r.model_calls} model call(s), about ${Number(r.tokens).toLocaleString()} tokens · ${esc(r.source)}</p>
     <p>${r.decision === 'touchless' ? (r.outcome === 'touchless_wrong' ? '<span class="low">Entered with no person, and wrong.</span> We owe the customer a credit.' : '<span class="good">Entered with no person.</span>') : 'Sent to the customer\'s order desk.'}
     ${flags.length ? 'Reasons: ' + flags.map(f => `<span class="pill">${esc(f)}</span>`).join('') : ''}</p>
+    <p class="note">${vs}</p>
     <div class="mail">${esc(e.body)}</div>`;
+  renderLog();
 }
 
 /* ---------- CFO one-pager: same logic as pricing/make_margin_case.py ---------- */
@@ -431,12 +497,15 @@ async function renderMemo() {
     <p>Prices: Usage ${money(S.price_per_email)} per email, Outcome ${money(S.price_per_touchless)} per order entered with no person, Solution a monthly fee per tier plus model costs above ${money(S.pass_cap_per_email)} per email.</p>
     <h3>What drives the margin</h3><ul>
       <li><b>Small customers on usage pricing:</b> Starter on Usage makes ${pct(m('Starter', 'Usage').gross_margin)}. Support and onboarding are fixed, so its price floor is ${money(win('Starter').usage_floor)} per email against a price of ${money(S.price_per_email)}.</li>
-      <li><b>Wrong orders, not tokens:</b> the small model costs ${money(small.model_cost, 4)} in tokens per email but ${money(small.error_cost)} in credits, because ${(smallGate * 100).toFixed(1)}% of the orders it enters are wrong (release gate: 1%).</li>
+      <li><b>Wrong orders, not tokens:</b> ${small.error_cost > small.model_cost
+        ? `the small model costs ${money(small.model_cost, 4)} in tokens per email but ${money(small.error_cost)} in credits, because ${(smallGate * 100).toFixed(1)}% of the orders it enters are wrong (release gate: 1%).`
+        : `with the v2 grounding check, believable mistakes (a neighbouring glove size, a wrong count) are held for a person instead of entered, so credits per email are ${money(small.error_cost, 2)} on the small model and ${money(mid.error_cost, 2)} on mid. Switch the agent version to v1 to see what they cost without it.`}</li>
       <li><b>A bigger model:</b> large costs ${money(large.cost_per_email, 4)} per email against ${money(mid.cost_per_email, 4)} on mid, for ${((large.touchless_rate - mid.touchless_rate) * 100).toFixed(0)} points more orders entered with no person.</li>
       <li><b>A model price jump (×3):</b> Growth on Solution goes from ${pct(m('Growth', 'Solution').gross_margin)} to ${pct(sh('Growth', 'Solution').gross_margin)}, because costs above the cap pass through. Usage goes from ${pct(m('Growth', 'Usage').gross_margin)} to ${pct(sh('Growth', 'Usage').gross_margin)}.</li>
       <li><b>Outcome pricing:</b> customers pay only when an order goes in with no person. It earns ${pct(m('Enterprise', 'Outcome').gross_margin)} at Enterprise, but a month with more review costs us, not them.</li></ul>
     <h3>Customer value</h3><p>A person spends about ${Number(p.manual_minutes).toFixed(0)} minutes typing an order. At ${money(p.customer_hourly, 0)} an hour, a Growth customer saves ${money(m('Growth', best).customer_net_saving, 0)} a month after paying us on the ${best} plan. Value per email is about ${money(win('Growth').value_per_email)}.</p>
-    <h3>What would change this</h3><ul><li>Customers whose emails are mostly free text: more model calls and more review, so higher floors.</li><li>A real model trial: these runs use simulated model answers and estimated tokens.</li><li>Onboarding hours: the Enterprise figure is a guess until three pilots are done.</li><li>Metrics to track from day one (proposed): gross margin per customer, cost per email, share of orders with no person, wrong-order rate, pilot-to-production conversion.</li></ul>`;
+    <h3>How we'll know it's working</h3><p>Main metric: order-desk minutes saved per order email, target 6.0 by day 60 of the pilot. Guardrails: wrong orders at most 1% of orders entered (95% upper bound), and at least ${pct(S.gm_target)} gross margin on the Solution plan in every tier. The scorecard above shows all nine metrics.</p>
+    <h3>What would change this</h3><ul><li>Customers whose emails are mostly free text: more model calls and more review, so higher floors.</li><li>A real model trial: these runs use simulated model answers and estimated tokens.</li><li>Onboarding hours: the Enterprise figure is a guess until three pilots are done.</li></ul>`;
 }
 
 /* ---------- evals: evals/checks.sql plus the what-if checks in evals/run_evals.py ---------- */
@@ -459,13 +528,13 @@ async function runEvals() {
   const shock = await withOverrides({model_tier: 'large', mode: 'router', model_price_mult: 3 * S.model_price_mult}, o => [pick(o, 'Solution'), pick(o, 'Usage')]);
   const dS = calm[0] - shock[0], dU = calm[1] - shock[1];
   rows.push({check_id: 'P8', check_name: 'Pass-through protects the Solution plan in a model price jump', scope: 'Growth, large model, prices ×3', measured: `Solution falls ${(dS * 100).toFixed(1)} pts, Usage falls ${(dU * 100).toFixed(1)} pts`, target: 'Solution falls less', passed: dS < dU, kind: 'what-if'});
-  for (const r of PYRESULTS.filter(r => r.kind === 'agent')) rows.push({...r, passed: r.passed === 'True' || r.passed === true, kind: 'Python run'});
+  for (const r of PYRESULTS.filter(r => r.kind === 'agent' || r.kind === 'metric')) rows.push({...r, passed: r.passed === 'True' || r.passed === true, kind: 'Python run'});
   R = await runWorkbench();
   const nPass = rows.filter(r => r.passed).length;
   $('#evalTable').innerHTML = `<tr><th>Check</th><th>What it proves</th><th>Scope</th><th>Measured</th><th>Target</th><th>Result</th><th>How</th></tr>` + rows.map(r =>
     `<tr><td>${esc(r.check_id)}</td><td>${esc(r.check_name)}</td><td>${esc(r.scope)}</td><td>${esc(r.measured)}</td><td>${esc(r.target)}</td><td class="${r.passed ? 'good' : 'low'}">${r.passed ? (r.check_id === 'A6' ? 'Ships' : 'Pass') : (r.check_id === 'A6' ? 'Does not ship' : 'Fail')}</td><td class="note">${esc(r.kind)}</td></tr>`).join('');
   window.__APL_DONE__ = (window.__APL_DONE__ || 0) + 1;
-  $('#evalNote').textContent = `${nPass} of ${rows.length} passed. A6 is the release gate per model tier; the small model is expected not to ship. A7 and A8 are from the last Python run (evals/results.csv).`;
+  $('#evalNote').textContent = `${nPass} of ${rows.length} passed. A6 is the release gate per version and model tier on the volume set; v1 on the small and mid models is expected not to ship, which is why v2 exists. A7, A8, K1 and K2 are from the last Python run (evals/results.csv).`;
   renderLog();
 }
 
@@ -500,11 +569,11 @@ function parseCsv(text) {
 async function main() {
   DB = await loadDuck();
   const get = async f => { const r = await fetch(f); if (!r.ok) throw new Error('could not load ' + f); return r.text(); };
-  const [wb, ck, em, py, ...csvs] = await Promise.all([get('pricing/workbench.sql'), get('evals/checks.sql'), get('data/emails.jsonl'),
-    get('evals/results.csv').catch(() => ''), ...FILES.map(f => get(f[1]))]);
+  const [wb, ck, em, vem, py, ...csvs] = await Promise.all([get('pricing/workbench.sql'), get('evals/checks.sql'), get('data/emails.jsonl'),
+    get('data/volume/emails.jsonl'), get('evals/results.csv').catch(() => ''), ...FILES.map(f => get(f[1]))]);
   WORKBENCH = splitNamed(wb); CHECKS = splitNamed(ck);
   $('#sqlSrc').textContent = wb;
-  for (const line of em.split('\n')) if (line.trim()) { const e = JSON.parse(line); EMAILS[e.email_id] = e; }
+  for (const line of (em + '\n' + vem).split('\n')) if (line.trim()) { const e = JSON.parse(line); EMAILS[e.email_id] = e; }
   PYRESULTS = py ? parseCsv(py) : [];
   for (let i = 0; i < FILES.length; i++) {
     const [table, path] = FILES[i], name = path.split('/').pop();
@@ -516,7 +585,7 @@ async function main() {
   DEFAULTS = (await q('read the defaults', 'SELECT * FROM p'))[0];
   writeControls(DEFAULTS);
   const n = (await q('count runs', 'SELECT count(*) AS n, count(DISTINCT email_id) AS e FROM runs'))[0];
-  $('#badge').innerHTML = `DuckDB <b>${esc(DB.version || '')}</b> in your browser · <b>${n.e}</b> sample emails · <b>${n.n}</b> agent runs`;
+  $('#badge').innerHTML = `DuckDB <b>${esc(DB.version || '')}</b> in your browser · <b>${n.e.toLocaleString()}</b> sample emails · <b>${n.n.toLocaleString()}</b> agent runs`;
 
   $$('#controls input, #controls select').forEach(el => el.addEventListener(el.type === 'range' ? 'input' : 'change', schedule));
   $('#reset').addEventListener('click', () => { writeControls(DEFAULTS); schedule(); });

@@ -31,6 +31,10 @@ def main():
     cpe = {(r["tier"], r["mode"]): r for r in out["cost_per_email"]}
     win = {r["customer_tier"]: r for r in out["price_window"]}
     shock = {(r["customer_tier"], r["plan"]): r for r in lab.lab(model_price_mult=3.0 * p["model_price_mult"])["margin_by_tier"]}
+    v1 = lab.lab(agent_version="v1")
+    v1m = {(r["customer_tier"], r["plan"]): r for r in v1["margin_by_tier"]}
+    v1_mid_wrong = next(r for r in v1["scorecard"] if r["metric_id"] == "G1")["v1_detail"].split(" wrong")[0]
+    score = {r["metric_id"]: r for r in out["scorecard"]}
     tiers = ["Starter", "Growth", "Enterprise"]
     plans = ["Usage", "Outcome", "Solution"]
     chosen = cpe[(p["model_tier"], p["mode"])]
@@ -47,7 +51,8 @@ def main():
     route = "with the router (rules first, model only when needed)" if p["mode"] == "router" else "with every email sent to the model"
     mid, small_gate = cpe[("mid", "router")], small["wrong_rate"] / max(small["touchless_rate"] + small["wrong_rate"], 1e-9)
     L += ["## The ask", "",
-          f"Sell the agent on the **{best} plan**, run on the **{p['model_tier'].replace('_', ' ')} model {route}**. "
+          f"Sell the agent on the **{best} plan**, run on the **{p['model_tier'].replace('_', ' ')} model {route}**, "
+          f"agent **{p['agent_version']}** (with the grounding check). "
           f"At these prices the {best} plan clears our {pct(target)} gross margin target in {meets[best]} of 3 customer tiers, and "
           + ("every customer still saves more than they pay." if saves else "**not every customer saves more than they pay**, so the prices need another look."), ""]
     L += ["## What one email costs us (Growth customer)", "",
@@ -67,9 +72,12 @@ def main():
     L += ["## What drives the margin", "",
           f"- **Small customers on usage pricing:** Starter on Usage makes {pct(m[('Starter','Usage')]['gross_margin'])}. Support and onboarding are "
           f"fixed, so its price floor is {money(win['Starter']['usage_floor'], 2)} per email against a price of {money(p['price_per_email'], 2)}.",
-          f"- **Wrong orders, not tokens:** the small model costs {money(small['model_cost'], 4)} in tokens per email but "
-          f"{money(small['error_cost'], 2)} in credits, because {small_gate * 100:.1f}% of the orders it enters are wrong "
-          f"(release gate: 1%).",
+          (f"- **Wrong orders, not tokens:** the small model costs {money(small['model_cost'], 4)} in tokens per email but "
+           f"{money(small['error_cost'], 2)} in credits, because {small_gate * 100:.1f}% of the orders it enters are wrong "
+           f"(release gate: 1%)." if small["error_cost"] > small["model_cost"] else
+           f"- **Wrong orders, not tokens:** without the v2 grounding check, the mid model let {v1_mid_wrong} wrong orders through on "
+           f"1,200 emails and credits took Growth on Solution down to {pct(v1m[('Growth', 'Solution')]['gross_margin'])}. With it, "
+           + ("none got through on the same emails." if mid["error_cost"] < 1e-4 else f"credits are {money(mid['error_cost'], 4)} per email.")),
           f"- **A bigger model:** large costs {money(large['cost_per_email'], 4)} per email against {money(mid['cost_per_email'], 4)} on mid, "
           f"for {(large['touchless_rate'] - mid['touchless_rate']) * 100:.0f} points more orders entered with no person.",
           f"- **A model price jump (x3):** Growth on Solution goes from {pct(m[('Growth','Solution')]['gross_margin'])} to "
@@ -81,11 +89,15 @@ def main():
           f"A person spends about {p['manual_minutes']:.0f} minutes typing an order. At {money(p['customer_hourly'])} an hour, a Growth customer saves "
           f"{money(m[('Growth', best)]['customer_net_saving'])} a month after paying us on the {best} plan. Value per email is about "
           f"{money(win['Growth']['value_per_email'], 2)}, so there is room above our floors.", ""]
+    L += ["## How we'll know it's working", "",
+          f"- **Main metric:** order-desk minutes saved per order email: {score['M1']['v2']:.2f} on the sample, target {score['M1']['target']:.1f} by day 60 of the pilot.",
+          f"- **Guardrails:** wrong orders at most 1% of orders entered (95% upper bound, now {score['G1']['v2'] * 100:.2f}%), and at least "
+          f"{pct(target)} gross margin on Solution in every tier (lowest now {pct(score['G2']['v2'])}).",
+          "- All nine metrics, targets and the decision rules: [METRICS.md](../METRICS.md).", ""]
     L += ["## What would change this", "",
           "- Customers whose emails are mostly free text: more model calls and more review, so higher floors. The demo's plain-language slider shows how much.",
           "- A real model trial: these runs use simulated model answers and estimated tokens. The next step is the live run (`--live`) on real emails.",
-          "- Onboarding hours: the Enterprise figure (80 hours) is a guess until three pilots are done.",
-          "- Metrics to track from day one (proposed): gross margin per customer, cost per email, share of orders with no person, wrong-order rate, pilot-to-production conversion.", ""]
+          "- Onboarding hours: the Enterprise figure (80 hours) is a guess until three pilots are done.", ""]
     open(os.path.join(ROOT, "pricing", "MARGIN_CASE.md"), "w").write("\n".join(L))
     print("\n".join(L))
 
